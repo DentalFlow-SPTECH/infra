@@ -1,57 +1,62 @@
 # Dental Flow — infra
 
-Sobe o sistema inteiro com um comando, igual para toda a equipe: **MySQL com os dados da apresentação**, **API Spring Boot** e **frontend React**. Só é preciso ter o Docker.
+Execute o sistema inteiro clonando somente este repositório. As aplicações são compiladas pelo GitHub Actions e publicadas no Docker Hub; a sua máquina baixa as imagens e inicia frontend, API e MySQL com os dados fictícios da apresentação.
 
-## Requisitos
+## Executar
 
-- **Windows:** [Docker Desktop](https://www.docker.com/products/docker-desktop/) aberto.
-- **Linux:** Docker Engine com o Compose v2 (`docker compose`) e o `curl`. O usuário precisa poder rodar `docker` sem `sudo`.
-- Internet na primeira vez: as imagens baixam o código do backend e do frontend direto do GitHub.
-
-## Subir
-
-| Sistema | Como |
-| --- | --- |
-| Windows | Dois cliques em **`subir.cmd`** |
-| Linux / macOS | `./subir.sh` |
-
-A primeira subida compila o backend e o frontend e leva alguns minutos; as seguintes levam segundos. No fim, o navegador abre em **http://localhost:5180**.
-
-**Usuários:** `ana` (dentista, vê tudo) e `carla` (recepção). Senha dos dois: `senha123`. São dados fictícios, só para demonstração.
-
-| Opção | O que faz |
-| --- | --- |
-| `--resetar` | Descarta o que foi alterado no banco (consultas confirmadas, agendamentos de treino) e volta aos dados da apresentação. Use antes de apresentar. |
-| `--sem-navegador` | Não abre o navegador no final. |
-
-Exemplos: `subir.cmd --resetar` (Windows, pelo terminal) ou `./subir.sh --resetar`.
-
-**Parar:** `parar.cmd` ou `./parar.sh`. Os dados alterados ficam guardados para a próxima subida, até um `--resetar`.
-
-## O que sobe
-
-| Serviço | Imagem | Endereço no seu computador |
-| --- | --- | --- |
-| `web` | nginx com o frontend compilado; repassa `/dentalflow-api` para a API | http://localhost:5180 |
-| `backend` | API Spring Boot (Java 21) | só por dentro, via `web` |
-| `db` | MySQL 8.4 com o banco `dentalFlow` preenchido | `localhost:3308` (usuário `root`, senha em `versoes.env`) |
-
-As portas e as versões ficam em **`versoes.env`**. O backend e o frontend são fixados por commit (`BACKEND_REF` e `FRONTEND_REF`), para que todos subam exatamente o mesmo código da apresentação. Para usar outra versão, troque o commit e rode `subir` de novo.
-
-Os dados do banco estão em `docker/db/dentalflow.sql`: estrutura, a view do painel e os dados da demonstração (49 pacientes, consultas de agosto a novembro de 2026, mapas do dia de agosto a outubro para os três dentistas, 24 materiais e 8 equipamentos). O MySQL carrega esse arquivo só quando o volume está vazio: na primeira subida ou depois de `--resetar`.
-
-## Atualizar os dados da imagem
-
-Para levar para a equipe o estado atual de um banco local (container `dentalflow-mysql`):
+Requer Docker Engine com Compose v2 atualizado, ou Docker Desktop aberto, e acesso à internet. Não precisa de Java, Node, Maven, login no Docker Hub ou arquivo `.env`.
 
 ```bash
-docker exec dentalflow-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --databases dentalFlow --single-transaction --routines --triggers --set-gtid-purged=OFF --no-tablespaces --default-character-set=utf8mb4 --skip-dump-date' > docker/db/dentalflow.sql
+git clone https://github.com/DentalFlow-SPTECH/infra.git
+cd infra
+docker compose up
 ```
 
-Depois, faça o commit. Cada pessoa roda `subir` com `--resetar` para carregar os dados novos.
+Abra **http://localhost:5180** após a inicialização. Entre com `ana` (dentista) ou `carla` (recepção), senha `senha123`. O comando acompanha os logs; para executar em segundo plano, use `docker compose up -d --wait`.
 
-## Problemas comuns
+As imagens públicas `jorglcs/dentalflow-backend:latest` e `jorglcs/dentalflow-frontend:latest` precisam ter sido publicadas ao menos uma vez pelas pipelines antes da primeira execução. O Compose aguarda o MySQL saudável antes da API e a API saudável antes do frontend. As imagens das aplicações oferecem verificações de saúde próprias.
 
-- **Porta em uso:** troque `WEB_PORT` ou `DB_PORT` em `versoes.env`.
-- **A API não respondeu a tempo:** veja o log com `docker compose --env-file versoes.env logs backend`.
-- **Datas:** os dados giram em torno de 29/10/2026. Em outro dia, a tela Hoje mostra o dia atual; use a Agenda para ir à semana da demonstração.
+## Serviços e persistência
+
+| Serviço | Imagem | Acesso |
+| --- | --- | --- |
+| `web` | `jorglcs/dentalflow-frontend:latest` (nginx) | `localhost:5180`; encaminha `/dentalflow-api/` para a API |
+| `backend` | `jorglcs/dentalflow-backend:latest` (Java 21) | porta 8080 somente na rede interna |
+| `db` | `mysql:8.4` | `localhost:3308`, usuário `root`, senha padrão de demonstração `1234` |
+
+O SQL `docker/db/dentalflow.sql` é montado somente para leitura em `/docker-entrypoint-initdb.d/01_dentalflow.sql`. Contém estrutura, view do painel e dados fictícios. O MySQL importa o arquivo **somente quando o volume está vazio**. Nenhuma imagem própria de banco é compilada ou publicada.
+
+O projeto continua se chamando `dentalflow`, com volume `db_data` (normalmente `dentalflow_db_data`), preservando o banco existente. `docker compose down` remove os containers e mantém os dados. Mudar `DB_PASSWORD` não altera automaticamente a senha de um banco já inicializado. A API mantém `ddl-auto=none` devido à incompatibilidade conhecida entre o tipo YEAR da view e a validação Hibernate.
+
+## Atualizar e escolher versões
+
+`docker compose up` consulta o Docker Hub em cada execução para buscar as imagens das aplicações (`pull_policy: always`). Containers já em execução não se atualizam sozinhos. Cada publicação da `main` gera `latest` e `sha-<commit completo>`; frontend e backend são publicados independentemente e devem manter compatibilidade entre si.
+
+Para personalizar, copie `versoes.env` para `.env` e ajuste `BACKEND_TAG`, `FRONTEND_TAG`, `WEB_PORT`, `DB_PORT` ou `DB_PASSWORD`. Esse passo é opcional; o Compose já possui valores padrão. `versoes.env` é apenas um exemplo e não é carregado automaticamente. Variáveis do ambiente têm precedência sobre `.env`.
+
+Para voltar a versões anteriores, defina as duas tags desejadas em `.env` e execute `docker compose up -d --wait`. Isso troca as aplicações, **não reverte o banco**. Atualizar o SQL ou as imagens não altera o esquema de volumes existentes: mudanças futuras de esquema exigem migrações explícitas e compatíveis.
+
+## Scripts opcionais e reset
+
+`./subir.sh` (Linux/macOS) ou `subir.cmd` (Windows) iniciam o mesmo Compose em segundo plano, aguardam a saúde dos serviços e abrem o navegador. Aceitam `--sem-navegador` e `--resetar`. `./parar.sh` ou `parar.cmd` encerram os containers preservando os dados.
+
+**Reset apaga todos os dados do volume do projeto.** Para voltar à demonstração, use `./subir.sh --resetar` ou, explicitamente:
+
+```bash
+docker compose down -v
+docker compose up
+```
+
+Use somente com dados descartáveis ou após backup. Os dados da demonstração giram em torno de 29/10/2026; use a Agenda para navegar até essa semana.
+
+## Diagnóstico e validação
+
+```bash
+docker compose config --quiet
+docker compose ps
+docker compose logs backend db web
+```
+
+Se uma imagem não existir ou retornar acesso negado, verifique a primeira publicação das pipelines e a visibilidade pública dos repositórios Docker Hub. Em conflito de portas, configure `.env`. Não exponha esta configuração de demonstração como ambiente de produção.
+
+Para validar a entrega sem afetar o banco de trabalho, use uma cópia isolada da infra com outro nome de projeto e portas livres, por exemplo `docker compose -p dentalflow-validacao up -d --wait` com `WEB_PORT` e `DB_PORT` distintos. Confirme login, consultas pela interface e preservação de um registro após `down` e nova subida. Teste atualização e seleção de uma tag anterior com versões efetivamente publicadas. O projeto separado deve ser usado também na limpeza para não apagar o volume de trabalho.

@@ -17,11 +17,7 @@ for opcao in "$@"; do
     esac
 done
 
-set -a
-. ./versoes.env
-set +a
-url="http://localhost:${WEB_PORT:-5180}"
-compose=(docker compose --env-file versoes.env)
+compose=(docker compose)
 
 if ! command -v docker >/dev/null 2>&1; then
     echo "Docker não encontrado. Instale: https://docs.docker.com/engine/install/"
@@ -41,22 +37,12 @@ if $resetar; then
     "${compose[@]}" down -v
 fi
 
-echo "Subindo banco, API e frontend (a primeira vez compila tudo e leva alguns minutos)..."
-"${compose[@]}" up -d --build
+echo "Subindo banco, API e frontend (baixando as imagens publicadas)..."
+"${compose[@]}" up -d --wait --wait-timeout 300
 
-echo "Esperando a API responder..."
-codigo=000
-for _ in $(seq 1 100); do
-    codigo=$(curl -s -o /dev/null -w '%{http_code}' "$url/dentalflow-api/v1/auth/me" || true)
-    if [ "$codigo" = "401" ] || [ "$codigo" = "200" ]; then
-        break
-    fi
-    sleep 3
-done
-if [ "$codigo" != "401" ] && [ "$codigo" != "200" ]; then
-    echo "A API não respondeu a tempo. Veja o log com: docker compose --env-file versoes.env logs backend"
-    exit 1
-fi
+# Consulta a porta resolvida pelo Compose, incluindo sobrescritas via .env.
+porta=$("${compose[@]}" port web 80 | head -n 1)
+url="http://localhost:${porta##*:}"
 
 echo
 echo "Dental Flow no ar: $url"

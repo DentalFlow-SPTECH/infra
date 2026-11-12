@@ -6,11 +6,6 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $resetar = $args -contains '--resetar'
 $navegador = -not ($args -contains '--sem-navegador')
 
-$config = @{}
-Get-Content 'versoes.env' | Where-Object { $_ -match '^\s*([A-Z_]+)=(.*)$' } | ForEach-Object { $config[$Matches[1]] = $Matches[2].Trim() }
-$porta = if ($config['WEB_PORT']) { $config['WEB_PORT'] } else { '5180' }
-$url = "http://localhost:$porta"
-
 function Falhar($mensagem) {
     Write-Host $mensagem -ForegroundColor Red
     exit 1
@@ -30,30 +25,20 @@ if ($LASTEXITCODE -ne 0) {
 
 if ($resetar) {
     Write-Host 'Voltando o banco aos dados da apresentação...'
-    docker compose --env-file versoes.env down -v
+    docker compose down -v
+    if ($LASTEXITCODE -ne 0) { Falhar "Não foi possível resetar o banco." }
 }
 
-Write-Host 'Subindo banco, API e frontend (a primeira vez compila tudo e leva alguns minutos)...'
-docker compose --env-file versoes.env up -d --build
+Write-Host 'Subindo banco, API e frontend (baixando as imagens publicadas)...'
+docker compose up -d --wait --wait-timeout 300
 if ($LASTEXITCODE -ne 0) {
     Falhar 'Não foi possível subir os containers. Veja as mensagens acima.'
 }
 
-Write-Host 'Esperando a API responder...'
-$pronto = $false
-for ($tentativa = 0; $tentativa -lt 100 -and -not $pronto; $tentativa++) {
-    try {
-        Invoke-WebRequest -UseBasicParsing -Uri "$url/dentalflow-api/v1/auth/me" -TimeoutSec 5 | Out-Null
-        $pronto = $true
-    }
-    catch {
-        $resposta = $_.Exception.Response
-        if ($resposta -and [int]$resposta.StatusCode -eq 401) { $pronto = $true } else { Start-Sleep -Seconds 3 }
-    }
-}
-if (-not $pronto) {
-    Falhar 'A API não respondeu a tempo. Veja o log com: docker compose --env-file versoes.env logs backend'
-}
+$endereco = @(docker compose port web 80)[0]
+if ($LASTEXITCODE -ne 0 -or -not $endereco) { Falhar 'Não foi possível identificar a porta do frontend.' }
+$porta = ($endereco -split ':')[-1]
+$url = "http://localhost:$porta"
 
 Write-Host ''
 Write-Host "Dental Flow no ar: $url" -ForegroundColor Green
