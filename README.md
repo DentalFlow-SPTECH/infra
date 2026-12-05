@@ -60,4 +60,6 @@ docker compose logs backend db web
 
 Se uma imagem não existir ou retornar acesso negado, verifique a primeira publicação das pipelines e a visibilidade pública dos repositórios Docker Hub. Em conflito de portas, configure `.env`. Não exponha esta configuração de demonstração como ambiente de produção.
 
+Para testar o código dos repositórios irmãos antes de publicar imagens (backend e frontend clonados ao lado de `infra`), some `docker-compose.build.yml`: `docker compose -p dentalflow-validacao -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait`, com `WEB_PORT` e `DB_PORT` livres. É o mesmo caminho do E2E real no CI do frontend.
+
 Para validar a entrega sem afetar o banco de trabalho, use uma cópia isolada da infra com outro nome de projeto e portas livres, por exemplo `docker compose -p dentalflow-validacao up -d --wait` com `WEB_PORT` e `DB_PORT` distintos. Confirme login, consultas pela interface e preservação de um registro após `down` e nova subida. Teste atualização e seleção de uma tag anterior com versões efetivamente publicadas. O projeto separado deve ser usado também na limpeza para não apagar o volume de trabalho.

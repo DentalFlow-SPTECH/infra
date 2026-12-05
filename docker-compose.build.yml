@@ -1,0 +1,15 @@
+# Sobrepõe as imagens publicadas pelo código-fonte dos repositórios irmãos (../backend e ../frontend).
+# Serve para testar uma mudança antes de publicar e para o E2E real do CI. Use um projeto separado para não
+# mexer no banco da demo:
+#   docker compose -p dentalflow-validacao -f docker-compose.yml -f docker-compose.build.yml up -d --build --wait
+services:
+  backend:
+    image: dentalflow-backend:local
+    pull_policy: build
+    build:
+      context: ../backend
+  web:
+    image: dentalflow-frontend:local
+    pull_policy: build
+    build:
+      context: ../frontend
