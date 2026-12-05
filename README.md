@@ -22,17 +22,18 @@ As imagens públicas `jorglcs/dentalflow-backend:latest` e `jorglcs/dentalflow-f
 | --- | --- | --- |
 | `web` | `jorglcs/dentalflow-frontend:latest` (nginx) | `localhost:5180`; encaminha `/dentalflow-api/` para a API |
 | `backend` | `jorglcs/dentalflow-backend:latest` (Java 21) | porta 8080 somente na rede interna |
-| `db` | `mysql:8.4` | `localhost:3308`, usuário `root`, senha padrão de demonstração `1234` |
+| `db` | `mysql:8.4` | só `127.0.0.1:3308` (não fica exposto na rede), usuário `root`, senha padrão de demonstração `1234` |
+| `db-init` | `mysql:8.4` | roda uma vez a cada subida e termina: cria ou atualiza o usuário `dentalflow_app`, que a API usa sem poderes de administrador |
 
 O SQL `docker/db/dentalflow.sql` é montado somente para leitura em `/docker-entrypoint-initdb.d/01_dentalflow.sql`. Contém estrutura, view do painel e dados fictícios. O MySQL importa o arquivo **somente quando o volume está vazio**. Nenhuma imagem própria de banco é compilada ou publicada.
 
-O projeto continua se chamando `dentalflow`, com volume `db_data` (normalmente `dentalflow_db_data`), preservando o banco existente. `docker compose down` remove os containers e mantém os dados. Mudar `DB_PASSWORD` não altera automaticamente a senha de um banco já inicializado. A API mantém `ddl-auto=none` devido à incompatibilidade conhecida entre o tipo YEAR da view e a validação Hibernate.
+O projeto continua se chamando `dentalflow`, com volume `db_data` (normalmente `dentalflow_db_data`), preservando o banco existente. `docker compose down` remove os containers e mantém os dados. Mudar `DB_PASSWORD` não altera automaticamente a senha de um banco já inicializado. O esquema é versionado pelo Flyway: na primeira subida ele marca o banco da demo como versão 1 e aplica as seguintes (por exemplo, a tabela `refresh_token` das sessões JWT), sem apagar dados.
 
 ## Atualizar e escolher versões
 
 `docker compose up` consulta o Docker Hub em cada execução para buscar as imagens das aplicações (`pull_policy: always`). Containers já em execução não se atualizam sozinhos. Cada publicação da `main` gera `latest` e `sha-<commit completo>`; frontend e backend são publicados independentemente e devem manter compatibilidade entre si.
 
-Para personalizar, copie `versoes.env` para `.env` e ajuste `BACKEND_TAG`, `FRONTEND_TAG`, `WEB_PORT`, `DB_PORT` ou `DB_PASSWORD`. Esse passo é opcional; o Compose já possui valores padrão. `versoes.env` é apenas um exemplo e não é carregado automaticamente. Variáveis do ambiente têm precedência sobre `.env`.
+Para personalizar, copie `versoes.env` para `.env` e ajuste `BACKEND_TAG`, `FRONTEND_TAG`, `WEB_PORT`, `DB_PORT`, `DB_PASSWORD`, `APP_DB_USER`, `APP_DB_PASSWORD` ou `JWT_SECRET` (32+ caracteres; vazio, a API gera uma chave aleatória e as sessões abertas caem quando ela reinicia). Esse passo é opcional; o Compose já possui valores padrão. `versoes.env` é apenas um exemplo e não é carregado automaticamente. Variáveis do ambiente têm precedência sobre `.env`.
 
 Para voltar a versões anteriores, defina as duas tags desejadas em `.env` e execute `docker compose up -d --wait`. Isso troca as aplicações, **não reverte o banco**. Atualizar o SQL ou as imagens não altera o esquema de volumes existentes: mudanças futuras de esquema exigem migrações explícitas e compatíveis.
 

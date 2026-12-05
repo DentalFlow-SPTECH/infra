@@ -9,8 +9,9 @@ services:
       MYSQL_DATABASE: dentalFlow
       TZ: America/Sao_Paulo
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-1234}
+    # Só nesta máquina: o banco não fica exposto para a rede da clínica.
     ports:
-      - "${DB_PORT:-3308}:3306"
+      - "127.0.0.1:${DB_PORT:-3308}:3306"
     volumes:
       - db_data:/var/lib/mysql
       - ./docker/db/dentalflow.sql:/docker-entrypoint-initdb.d/01_dentalflow.sql:ro
@@ -22,22 +23,45 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  # Cria (ou atualiza a senha de) um usuário só da aplicação, sem poder administrar o servidor MySQL.
+  # Roda a cada subida, então também vale para um volume criado antes desta mudança.
+  db-init:
+    image: mysql:8.4
+    environment:
+      MYSQL_PWD: ${DB_PASSWORD:-1234}
+      APP_DB_USER: ${APP_DB_USER:-dentalflow_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-dentalflow_app_demo}
+    command:
+      - sh
+      - -c
+      - >-
+        mysql --protocol=TCP -h db -uroot -e "
+        CREATE USER IF NOT EXISTS '$$APP_DB_USER'@'%' IDENTIFIED BY '$$APP_DB_PASSWORD';
+        ALTER USER '$$APP_DB_USER'@'%' IDENTIFIED BY '$$APP_DB_PASSWORD';
+        GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE VIEW, SHOW VIEW
+        ON dentalFlow.* TO '$$APP_DB_USER'@'%';"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   backend:
     image: jorglcs/dentalflow-backend:${BACKEND_TAG:-latest}
     pull_policy: always
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/dentalFlow?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=America/Sao_Paulo
-      SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-1234}
-      # Igual ao backend usado no desenvolvimento: sem validar o esquema, porque a view vw_dashboard_mensal
-      # devolve `ano` como YEAR e a entidade espera inteiro (com "validate" a API não sobe).
+      SPRING_DATASOURCE_USERNAME: ${APP_DB_USER:-dentalflow_app}
+      SPRING_DATASOURCE_PASSWORD: ${APP_DB_PASSWORD:-dentalflow_app_demo}
+      # O Flyway cuida do esquema (V1 marca o banco da demo como base e as próximas versões rodam sozinhas).
       SPRING_JPA_HIBERNATE_DDL_AUTO: none
+      # Chave do JWT (32+ caracteres). Vazia: a API gera uma aleatória e as sessões caem quando ela reinicia.
+      DENTALFLOW_JWT_SECRET: ${JWT_SECRET:-}
       SPRING_JPA_SHOW_SQL: "false"
       LOGGING_LEVEL_ORG_HIBERNATE_ORM_JDBC_BIND: WARN
       TZ: America/Sao_Paulo
     depends_on:
-      db:
-        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   web:
