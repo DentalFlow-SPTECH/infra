@@ -10,7 +10,7 @@ set -uo pipefail
 cd "$(dirname "$0")"
 INFRA="$(pwd)"
 RAIZ="$(dirname "$INFRA")"
-PROJETO=dentalflow
+PROJETO="${DENTALFLOW_PROJETO:-dentalflow}"  # outro nome permite uma segunda cópia isolada (testes)
 
 restaurar=false; navegador=true; publicado=false; atualizar=true; porta=5180
 while [ $# -gt 0 ]; do

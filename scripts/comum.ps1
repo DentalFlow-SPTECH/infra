@@ -2,7 +2,8 @@
 $ErrorActionPreference = 'Continue'
 $script:Infra = Split-Path $PSScriptRoot -Parent
 $script:Raiz = Split-Path $script:Infra -Parent
-$script:Projeto = 'dentalflow'
+# DENTALFLOW_PROJETO permite uma segunda cópia isolada (testes).
+$script:Projeto = if ($env:DENTALFLOW_PROJETO) { $env:DENTALFLOW_PROJETO } else { 'dentalflow' }
 $script:ModoDocker = $null     # 'windows' ou 'wsl'
 $script:ComposeV2 = $true
 $script:ArquivosCompose = @('-f', 'docker-compose.yml')

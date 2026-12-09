@@ -32,6 +32,8 @@ Opções (iguais nos três sistemas):
 | `--porta 5190` | usa outra porta |
 | `--sem-navegador` | não abre o navegador no final |
 
+Para subir uma segunda cópia isolada (por exemplo, para testes), defina `DENTALFLOW_PROJETO` com outro nome e use outras portas: `DENTALFLOW_PROJETO=dentalflow-teste DB_PORT=3320 ./subir.sh --porta 5190`. Pare com o mesmo nome: `DENTALFLOW_PROJETO=dentalflow-teste ./parar.sh`.
+
 ### Dados da apresentação
 
 `docker/db/apresentacao.sql` traz uma clínica pequena com 2 dentistas, 70 pacientes, histórico desde junho de 2026 e agenda futura. Os scripts carregam esse arquivo na primeira subida e em `--restaurar-apresentacao`. As datas avançam em semanas inteiras até a semana atual, para a agenda e o Painel mostrarem sempre o mesmo cenário em relação a hoje. Antes da apresentação, rode `subir.cmd --restaurar-apresentacao` (ou `./subir.sh --restaurar-apresentacao`).
