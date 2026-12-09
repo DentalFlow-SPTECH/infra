@@ -4,15 +4,39 @@ Execute o sistema inteiro clonando somente este repositório. As aplicações s�
 
 ## Executar
 
-Requer Docker Engine com Compose v2 atualizado, ou Docker Desktop aberto, e acesso à internet. Não precisa de Java, Node, Maven, login no Docker Hub ou arquivo `.env`.
+Clone este repositório e dê dois cliques no arquivo do seu sistema. Não precisa de Java, Node, Maven nem login no Docker Hub.
 
-```bash
-git clone https://github.com/DentalFlow-SPTECH/infra.git
-cd infra
-docker compose up
-```
+| Sistema | Subir | Parar |
+| --- | --- | --- |
+| Windows | `subir.cmd` | `parar.cmd` |
+| Linux ou WSL | `./subir.sh` | `./parar.sh` |
+| macOS | `subir.command` | `./parar.sh` |
 
-Abra **http://localhost:5180** após a inicialização. Entre com `ana` (dentista) ou `carla` (recepção), senha `senha123`. O comando acompanha os logs; para executar em segundo plano, use `docker compose up -d --wait`.
+O sistema abre sempre em **http://localhost:5180**. Entre com `ana` (dentista), `carla` ou `marina` (recepção), senha `senha123`.
+
+O script resolve as diferenças entre as máquinas:
+
+- **Sem Docker:** oferece a instalação (winget no Windows, instalador oficial no Linux, Homebrew no macOS) ou abre a página de download.
+- **Docker fechado:** abre o Docker Desktop, ou inicia o serviço no Linux, e espera ele responder. No Windows, usa o Docker de dentro do WSL quando só ele responde. No Linux, usa `sudo` quando o usuário ainda não tem permissão no Docker.
+- **Versão mais recente:** faz `git pull` nos repositórios sem alterações locais. Com `backend` e `frontend` clonados ao lado de `infra`, monta a API e o site a partir desse código. Sem eles, baixa as imagens publicadas no Docker Hub.
+- **Porta 5180 ocupada:** se for outra cópia do Dental Flow, oferece pará-la, mantendo os dados dela. Se for outro programa, avisa e sugere `--porta`.
+- **Sessões:** grava em `.env` uma chave JWT própria da máquina, então o login continua válido depois de reiniciar.
+
+Opções (iguais nos três sistemas):
+
+| Opção | Efeito |
+| --- | --- |
+| `--restaurar-apresentacao` | guarda o banco atual em `backups/` e volta aos dados da apresentação |
+| `--publicado` | usa as imagens do Docker Hub mesmo com o código ao lado |
+| `--sem-atualizar` | não roda `git pull` |
+| `--porta 5190` | usa outra porta |
+| `--sem-navegador` | não abre o navegador no final |
+
+### Dados da apresentação
+
+`docker/db/apresentacao.sql` traz uma clínica pequena com 2 dentistas, 70 pacientes, histórico desde junho de 2026 e agenda futura. Os scripts carregam esse arquivo na primeira subida e em `--restaurar-apresentacao`. As datas avançam em semanas inteiras até a semana atual, para a agenda e o Painel mostrarem sempre o mesmo cenário em relação a hoje. Antes da apresentação, rode `subir.cmd --restaurar-apresentacao` (ou `./subir.sh --restaurar-apresentacao`).
+
+Rodar só `docker compose up` continua funcionando e usa `docker/db/dentalflow.sql`, o mesmo banco do E2E no CI.
 
 As imagens públicas `jorglcs/dentalflow-backend:latest` e `jorglcs/dentalflow-frontend:latest` precisam ter sido publicadas ao menos uma vez pelas pipelines antes da primeira execução. O Compose aguarda o MySQL saudável antes da API e a API saudável antes do frontend. As imagens das aplicações oferecem verificações de saúde próprias.
 
@@ -39,16 +63,9 @@ Para voltar a versões anteriores, defina as duas tags desejadas em `.env` e exe
 
 ## Scripts opcionais e reset
 
-`./subir.sh` (Linux/macOS) ou `subir.cmd` (Windows) iniciam o mesmo Compose em segundo plano, aguardam a saúde dos serviços e abrem o navegador. Aceitam `--sem-navegador` e `--resetar`. `./parar.sh` ou `parar.cmd` encerram os containers preservando os dados.
+`parar.cmd` ou `./parar.sh` encerram os containers preservando os dados. `--resetar` continua aceito como sinônimo de `--restaurar-apresentacao`.
 
-**Reset apaga todos os dados do volume do projeto.** Para voltar à demonstração, use `./subir.sh --resetar` ou, explicitamente:
-
-```bash
-docker compose down -v
-docker compose up
-```
-
-Use somente com dados descartáveis ou após backup. Os dados da demonstração giram em torno de 29/10/2026; use a Agenda para navegar até essa semana.
+**Restaurar apaga o banco do projeto `dentalflow`**, depois de guardar uma cópia em `backups/antes_de_restaurar_<data>.sql`. Para recarregar essa cópia, importe o arquivo no MySQL da porta 3308. Pelo Compose puro, o reset equivalente é `docker compose down -v` seguido de `docker compose up`, que usa `dentalflow.sql` (dados em torno de 29/10/2026).
 
 ## Diagnóstico e validação
 
