@@ -32,6 +32,7 @@ services:
       MYSQL_PWD: ${DB_PASSWORD:-1234}
       APP_DB_USER: ${APP_DB_USER:-dentalflow_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-dentalflow_app_demo}
+      BACKUP_DB_PASSWORD: ${BACKUP_DB_PASSWORD:-dentalflow_backup_demo}
     command:
       - sh
       - -c
@@ -40,7 +41,10 @@ services:
         CREATE USER IF NOT EXISTS '$$APP_DB_USER'@'%' IDENTIFIED BY '$$APP_DB_PASSWORD';
         ALTER USER '$$APP_DB_USER'@'%' IDENTIFIED BY '$$APP_DB_PASSWORD';
         GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE VIEW, SHOW VIEW
-        ON dentalFlow.* TO '$$APP_DB_USER'@'%';"
+        ON dentalFlow.* TO '$$APP_DB_USER'@'%';
+        CREATE USER IF NOT EXISTS 'dentalflow_backup'@'%' IDENTIFIED BY '$$BACKUP_DB_PASSWORD';
+        ALTER USER 'dentalflow_backup'@'%' IDENTIFIED BY '$$BACKUP_DB_PASSWORD';
+        GRANT SELECT, INSERT, DELETE ON dentalFlow.* TO 'dentalflow_backup'@'%';"
     depends_on:
       db:
         condition: service_healthy
@@ -57,12 +61,34 @@ services:
       SPRING_JPA_HIBERNATE_DDL_AUTO: none
       # Chave do JWT (32+ caracteres). Vazia: a API gera uma aleatória e as sessões caem quando ela reinicia.
       DENTALFLOW_JWT_SECRET: ${JWT_SECRET:-}
+      DENTALFLOW_ADMIN_LOGIN: ${DENTALFLOW_ADMIN_LOGIN:-}
+      DENTALFLOW_ADMIN_PASSWORD: ${DENTALFLOW_ADMIN_PASSWORD:-}
+      DENTALFLOW_BACKUP_DIRECTORY: /var/dentalflow/backups
+      DENTALFLOW_BACKUP_CONTROL: /var/dentalflow/backup-control
       SPRING_JPA_SHOW_SQL: "false"
       LOGGING_LEVEL_ORG_HIBERNATE_ORM_JDBC_BIND: WARN
       TZ: America/Sao_Paulo
+    volumes:
+      - backups:/var/dentalflow/backups:ro
+      - backup_control:/var/dentalflow/backup-control
     depends_on:
       db-init:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  backup:
+    image: mysql:8.4
+    entrypoint: ["bash", "/opt/dentalflow/backup.sh"]
+    environment:
+      MYSQL_PWD: ${BACKUP_DB_PASSWORD:-dentalflow_backup_demo}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./docker/backup/backup.sh:/opt/dentalflow/backup.sh:ro
+      - backups:/var/dentalflow/backups
+      - backup_control:/var/dentalflow/backup-control
+    depends_on:
+      backend:
+        condition: service_healthy
     restart: unless-stopped
 
   web:
@@ -77,3 +103,5 @@ services:
 
 volumes:
   db_data:
+  backups:
+  backup_control:
