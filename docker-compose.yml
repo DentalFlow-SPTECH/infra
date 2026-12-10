@@ -44,7 +44,8 @@ services:
         ON dentalFlow.* TO '$$APP_DB_USER'@'%';
         CREATE USER IF NOT EXISTS 'dentalflow_backup'@'%' IDENTIFIED BY '$$BACKUP_DB_PASSWORD';
         ALTER USER 'dentalflow_backup'@'%' IDENTIFIED BY '$$BACKUP_DB_PASSWORD';
-        GRANT SELECT, INSERT, DELETE ON dentalFlow.* TO 'dentalflow_backup'@'%';"
+        GRANT SELECT, INSERT, DELETE ON dentalFlow.* TO 'dentalflow_backup'@'%';
+        GRANT ALL PRIVILEGES ON dentalFlowEnsaio.* TO 'dentalflow_backup'@'%';"
     depends_on:
       db:
         condition: service_healthy
