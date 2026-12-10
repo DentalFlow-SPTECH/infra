@@ -1,10 +1,11 @@
-﻿# Sobe o Dental Flow completo (banco, API e site) com Docker. Chamado por subir.cmd.
+﻿# Sobe o Dental Flow completo (banco, API, site e Swagger) com Docker. Chamado por subir.cmd.
 # Opções:
 #   --restaurar-apresentacao  guarda uma cópia do banco atual em backups\ e volta aos dados da apresentação
 #   --publicado               usa as imagens publicadas no Docker Hub mesmo havendo o código ao lado
 #   --sem-atualizar           não baixa as últimas alterações dos repositórios com git pull
-#   --porta 5190              usa outra porta (padrão 5180)
-#   --sem-navegador           não abre o navegador no final
+#   --porta 5190              usa outra porta para o site (padrão 5180)
+#   --porta-swagger 8081      usa outra porta para o Swagger (padrão 8080)
+#   --sem-navegador           só exibe os endereços no terminal
 . (Join-Path $PSScriptRoot 'comum.ps1')
 
 $opcoes = @($args)
@@ -12,12 +13,18 @@ $restaurar = ($opcoes -contains '--restaurar-apresentacao') -or ($opcoes -contai
 $navegador = -not ($opcoes -contains '--sem-navegador')
 $publicado = $opcoes -contains '--publicado'
 $atualizar = -not ($opcoes -contains '--sem-atualizar')
-$porta = 5180
-$indice = [array]::IndexOf($opcoes, '--porta')
-if ($indice -ge 0) {
-    if ($indice + 1 -ge $opcoes.Count -or $opcoes[$indice + 1] -notmatch '^\d+$') { Falhar 'Informe o número depois de --porta, por exemplo: subir.cmd --porta 5190' }
-    $porta = [int]$opcoes[$indice + 1]
+function Get-Porta($opcao, $padrao) {
+    $indice = [array]::IndexOf($opcoes, $opcao)
+    $valor = if ($indice -ge 0) { $opcoes[$indice + 1] } else { $padrao }
+    $numero = 0
+    if ($valor -notmatch '^[0-9]{1,5}$' -or -not [int]::TryParse([string]$valor, [ref]$numero) -or $numero -lt 1 -or $numero -gt 65535) {
+        Falhar "Informe uma porta de 1 a 65535 em $opcao."
+    }
+    return $numero
 }
+$porta = Get-Porta '--porta' $(if ($env:WEB_PORT) { $env:WEB_PORT } else { 5180 })
+$portaSwagger = Get-Porta '--porta-swagger' $(if ($env:SWAGGER_PORT) { $env:SWAGGER_PORT } else { 8080 })
+if ($porta -eq $portaSwagger) { Falhar 'O site e o Swagger usam portas diferentes. Use --porta ou --porta-swagger.' }
 
 Escrever ''
 Escrever '=== Dental Flow ===' 'Cyan'
@@ -48,14 +55,18 @@ if ($atualizar) {
     if ($usarCodigo) { Update-Repositorio $backend; Update-Repositorio $frontend }
 }
 if ($usarCodigo) {
-    $script:ArquivosCompose = @('-f', 'docker-compose.yml', '-f', 'docker-compose.build.yml')
+    $script:ArquivosCompose += @('-f', 'docker-compose.build.yml')
     Escrever 'Montando a API e o site a partir do código desta pasta (a primeira vez leva alguns minutos).'
 } else {
     Escrever 'Usando as versões publicadas no Docker Hub.'
 }
+$script:ArquivosCompose += @('-f', 'docker-compose.swagger.yml')
 
-# 3. Configuração fixa: porta, dados da apresentação e chave das sessões
+# 3. Configuração da apresentação: portas, dados e chave das sessões
 Set-ConfigEnv 'WEB_PORT' $porta
+Set-ConfigEnv 'SWAGGER_PORT' $portaSwagger
+$env:WEB_PORT = "$porta"
+$env:SWAGGER_PORT = "$portaSwagger"
 Set-ConfigEnv 'DB_INIT_SQL' 'apresentacao.sql'
 if (-not (Get-ConfigEnv 'JWT_SECRET')) {
     $bytes = New-Object byte[] 48
@@ -63,31 +74,35 @@ if (-not (Get-ConfigEnv 'JWT_SECRET')) {
     Set-ConfigEnv 'JWT_SECRET' (([Convert]::ToBase64String($bytes)) -replace '[+/=]', '')
 }
 
-# 4. Porta livre: outra cópia do Dental Flow ocupando a porta pode ser parada
-# {{.Labels}} evita aspas no formato, que o PowerShell 5.1 não repassa direito a programas externos
-$ocupantes = @(Invoke-Docker ps --filter "publish=$porta" --format '{{.Labels}}' 2>$null | ForEach-Object {
-    if ($_ -match 'com\.docker\.compose\.project=([^,]+)') { $Matches[1] } else { '(fora do Compose)' } })
-$outros = @($ocupantes | Where-Object { $_ -ne $script:Projeto } | Select-Object -Unique)
-if ($outros -contains '(fora do Compose)') {
-    Falhar "A porta $porta está com outro container do Docker. Pare-o ou use: subir.cmd --porta 5190"
-}
-if ($outros.Count -gt 0) {
-    $lista = $outros -join ', '
-    if (Perguntar "A porta $porta está com outra cópia do sistema ($lista). Parar essa cópia? Os dados dela ficam guardados.") {
-        foreach ($p in $outros) {
-            $ids = @(Invoke-Docker ps -q --filter "label=com.docker.compose.project=$p")
-            if ($ids.Count -gt 0) { Invoke-Docker stop @ids | Out-Null }
-        }
-    } else { Falhar "Escolha outra porta, por exemplo: subir.cmd --porta 5190" }
-} elseif ($ocupantes.Count -eq 0) {
-    $escuta = Get-NetTCPConnection -LocalPort $porta -State Listen -ErrorAction SilentlyContinue
-    if ($escuta) {
-        $processo = (Get-Process -Id ($escuta | Select-Object -First 1).OwningProcess -ErrorAction SilentlyContinue).ProcessName
-        if ($processo -notmatch 'docker|wslrelay|vpnkit|com\.docker') {
-            Falhar "A porta $porta está sendo usada por outro programa ($processo). Feche-o ou use: subir.cmd --porta 5190"
+# 4. Confere as portas antes de iniciar ou restaurar a apresentação.
+function Confirmar-Porta($numero, $alternativa, $oferecerParar) {
+    # {{.Labels}} evita aspas no formato, que o PowerShell 5.1 não repassa direito a programas externos.
+    $ocupantes = @(Invoke-Docker ps --filter "publish=$numero" --format '{{.Labels}}' 2>$null | ForEach-Object {
+        if ($_ -match 'com\.docker\.compose\.project=([^,]+)') { $Matches[1] } else { '(fora do Compose)' } })
+    $outros = @($ocupantes | Where-Object { $_ -ne $script:Projeto } | Select-Object -Unique)
+    if ($outros -contains '(fora do Compose)' -or ($outros.Count -gt 0 -and -not $oferecerParar)) {
+        Falhar "A porta $numero está com outro container do Docker. Libere a porta ou use: $alternativa"
+    }
+    if ($outros.Count -gt 0) {
+        $lista = $outros -join ', '
+        if (Perguntar "A porta $numero está com outra cópia do sistema ($lista). Parar essa cópia? Os dados dela ficam guardados.") {
+            foreach ($p in $outros) {
+                $ids = @(Invoke-Docker ps -q --filter "label=com.docker.compose.project=$p")
+                if ($ids.Count -gt 0) { Invoke-Docker stop @ids | Out-Null }
+            }
+        } else { Falhar "Escolha outra porta, por exemplo: $alternativa" }
+    } elseif ($ocupantes.Count -eq 0) {
+        $escuta = Get-NetTCPConnection -LocalPort $numero -State Listen -ErrorAction SilentlyContinue
+        if ($escuta) {
+            $processo = (Get-Process -Id ($escuta | Select-Object -First 1).OwningProcess -ErrorAction SilentlyContinue).ProcessName
+            if ($processo -notmatch 'docker|wslrelay|vpnkit|com\.docker') {
+                Falhar "A porta $numero está sendo usada por outro programa ($processo). Feche-o ou use: $alternativa"
+            }
         }
     }
 }
+Confirmar-Porta $portaSwagger 'subir.cmd --porta-swagger 8081' $false
+Confirmar-Porta $porta 'subir.cmd --porta 5190' $true
 
 # 5. Restaurar a apresentação: guarda o banco atual e recria o volume
 if ($restaurar) {
@@ -108,7 +123,7 @@ if ($restaurar) {
 }
 
 # 6. Subir
-Escrever 'Subindo banco, API e site...'
+Escrever 'Subindo banco, API com Swagger e site...'
 $subida = @('up', '--detach', '--remove-orphans')
 if ($usarCodigo) { $subida += '--build' }
 if ($script:ComposeV2) { $subida += @('--wait', '--wait-timeout', '900') }
@@ -121,14 +136,28 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $url = "http://localhost:$porta"
+$api = "http://127.0.0.1:$portaSwagger/dentalflow-api/v1"
+$swaggerUrl = "$api/swagger-ui.html"
 $pronto = $false
 for ($i = 0; $i -lt 90 -and -not $pronto; $i++) {
     try { $pronto = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:$porta").StatusCode -eq 200 } catch { Start-Sleep -Seconds 3 }
 }
 if (-not $pronto) { Falhar "Os serviços subiram, mas $url não respondeu. Rode subir.cmd de novo ou veja: docker compose -p dentalflow logs" }
 
+try {
+    $spec = Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 "$api/v3/api-docs" -ErrorAction Stop
+    $ui = Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 $swaggerUrl -ErrorAction Stop
+    if (-not $spec.openapi -or $ui.StatusCode -ne 200) { throw 'Resposta incompleta do Swagger.' }
+} catch {
+    Falhar "O site subiu, mas o Swagger não está pronto em $swaggerUrl. Veja: docker compose -p $script:Projeto logs backend"
+}
+
 Escrever ''
 Escrever "Dental Flow no ar: $url" 'Green'
+Escrever "Swagger no ar: $swaggerUrl" 'Green'
 Escrever 'Entre com ana (dentista), carla ou marina (recepção). A senha está no README da infra.'
 Escrever 'Para parar: parar.cmd. Para voltar aos dados da apresentação: subir.cmd --restaurar-apresentacao'
-if ($navegador) { Start-Process $url }
+if ($navegador) {
+    Start-Process $url
+    Start-Process $swaggerUrl
+}

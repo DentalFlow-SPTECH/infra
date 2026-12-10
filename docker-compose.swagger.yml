@@ -1,0 +1,8 @@
+# Usado pelos lançadores da apresentação. O Swagger documenta a mesma API que atende o site.
+services:
+  backend:
+    environment:
+      SPRINGDOC_API_DOCS_ENABLED: 'true'
+      SPRINGDOC_SWAGGER_UI_ENABLED: 'true'
+    ports:
+      - '127.0.0.1:${SWAGGER_PORT:-8080}:8080'

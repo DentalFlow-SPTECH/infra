@@ -1,25 +1,31 @@
 #!/usr/bin/env bash
-# Sobe o Dental Flow completo (banco, API e site) com Docker no Linux, no macOS ou dentro do WSL.
+# Sobe o Dental Flow completo (banco, API, site e Swagger) com Docker no Linux, no macOS ou dentro do WSL.
 # Opções:
 #   --restaurar-apresentacao  guarda uma cópia do banco atual em backups/ e volta aos dados da apresentação
 #   --publicado               usa as imagens publicadas no Docker Hub mesmo havendo o código ao lado
 #   --sem-atualizar           não baixa as últimas alterações dos repositórios com git pull
-#   --porta 5190              usa outra porta (padrão 5180)
-#   --sem-navegador           não abre o navegador no final
+#   --porta 5190              usa outra porta para o site (padrão 5180)
+#   --porta-swagger 8081      usa outra porta para o Swagger (padrão 8080)
+#   --sem-navegador           só exibe os endereços no terminal
 set -uo pipefail
 cd "$(dirname "$0")"
 INFRA="$(pwd)"
 RAIZ="$(dirname "$INFRA")"
 PROJETO="${DENTALFLOW_PROJETO:-dentalflow}"  # outro nome permite uma segunda cópia isolada (testes)
 
-restaurar=false; navegador=true; publicado=false; atualizar=true; porta=5180
+restaurar=false; navegador=true; publicado=false; atualizar=true
+porta="${WEB_PORT:-5180}"
+porta_swagger="${SWAGGER_PORT:-8080}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --restaurar-apresentacao|--resetar) restaurar=true ;;
         --sem-navegador) navegador=false ;;
         --publicado) publicado=true ;;
         --sem-atualizar) atualizar=false ;;
-        --porta) shift; porta="${1:-}"; [[ "$porta" =~ ^[0-9]+$ ]] || { echo "Informe o número depois de --porta, por exemplo: ./subir.sh --porta 5190"; exit 2; } ;;
+        --porta|--porta-swagger)
+            opcao="$1"
+            shift
+            if [ "$opcao" = --porta ]; then porta="${1:-}"; else porta_swagger="${1:-}"; fi ;;
         *) echo "Opção desconhecida: $1"; exit 2 ;;
     esac
     shift
@@ -29,6 +35,13 @@ verde() { printf '\033[32m%s\033[0m\n' "$*"; }
 amarelo() { printf '\033[33m%s\033[0m\n' "$*"; }
 falhar() { printf '\n\033[31m%s\033[0m\n' "$*"; exit 1; }
 perguntar() { local r; read -r -p "$1 [S/n] " r </dev/tty || r=n; [[ -z "$r" || "$r" =~ ^[sSyY] ]]; }
+for numero in "$porta" "$porta_swagger"; do
+    [[ "$numero" =~ ^[0-9]{1,5}$ ]] && ((10#$numero >= 1 && 10#$numero <= 65535)) \
+        || falhar 'Informe uma porta de 1 a 65535 em --porta e --porta-swagger.'
+done
+porta=$((10#$porta))
+porta_swagger=$((10#$porta_swagger))
+[ "$porta" != "$porta_swagger" ] || falhar 'O site e o Swagger usam portas diferentes. Use --porta ou --porta-swagger.'
 sistema="$(uname -s)"
 
 echo; echo "=== Dental Flow ==="
@@ -99,9 +112,10 @@ if $usar_codigo; then
 else
     echo "Usando as versões publicadas no Docker Hub."
 fi
+arquivos+=(-f docker-compose.swagger.yml)
 compose() { "${COMPOSE[@]}" -p "$PROJETO" "${arquivos[@]}" "$@"; }
 
-# 3. Configuração fixa em .env: porta, dados da apresentação e chave das sessões
+# 3. Configuração da apresentação: portas, dados e chave das sessões
 definir_env() {
     touch .env
     grep -v "^$1=" .env > .env.tmp || true
@@ -109,26 +123,36 @@ definir_env() {
     mv .env.tmp .env
 }
 definir_env WEB_PORT "$porta"
+definir_env SWAGGER_PORT "$porta_swagger"
+export WEB_PORT="$porta" SWAGGER_PORT="$porta_swagger"
 definir_env DB_INIT_SQL apresentacao.sql
 if ! grep -q '^JWT_SECRET=.\+' .env; then
     definir_env JWT_SECRET "$(head -c 48 /dev/urandom | base64 | tr -d '\n/+=')"
 fi
 
-# 4. Porta livre: outra cópia do Dental Flow ocupando a porta pode ser parada
-outros=$("${DOCKER[@]}" ps --filter "publish=$porta" --format '{{.Labels}}' 2>/dev/null \
-    | sed -n 's/.*com\.docker\.compose\.project=\([^,]*\).*/\1/p' | grep -vx "$PROJETO" | sort -u | tr '\n' ' ')
-if [ -n "${outros// /}" ]; then
-    if perguntar "A porta $porta está com outra cópia do sistema ($outros). Parar essa cópia? Os dados dela ficam guardados."; then
-        for p in $outros; do "${DOCKER[@]}" stop $("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$p") >/dev/null; done
-    else
-        falhar "Escolha outra porta, por exemplo: ./subir.sh --porta 5190"
+# 4. Confere as portas antes de iniciar ou restaurar a apresentação.
+confirmar_porta() {
+    local numero="$1" alternativa="$2" oferecer_parar="$3" ocupantes outros p ocupada=false
+    ocupantes=$("${DOCKER[@]}" ps --filter "publish=$numero" \
+        --format '{{if .Label "com.docker.compose.project"}}{{.Label "com.docker.compose.project"}}{{else}}(fora do Compose){{end}}' 2>/dev/null)
+    outros=$(printf '%s\n' "$ocupantes" | grep -vFx "$PROJETO" | sort -u)
+    if [[ "$outros" == *'(fora do Compose)'* ]] || { [ -n "$outros" ] && ! "$oferecer_parar"; }; then
+        falhar "A porta $numero está com outro container do Docker. Libere a porta ou use: $alternativa"
     fi
-elif [ -z "$("${DOCKER[@]}" ps -q --filter "publish=$porta" 2>/dev/null)" ]; then
-    ocupada=false
-    if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep -q "[:.]$porta[[:space:]]" && ocupada=true
-    elif command -v lsof >/dev/null 2>&1; then lsof -iTCP:"$porta" -sTCP:LISTEN >/dev/null 2>&1 && ocupada=true; fi
-    $ocupada && falhar "A porta $porta está sendo usada por outro programa. Feche-o ou use: ./subir.sh --porta 5190"
-fi
+    if [ -n "$outros" ]; then
+        if perguntar "A porta $numero está com outra cópia do sistema (${outros//$'\n'/, }). Parar essa cópia? Os dados dela ficam guardados."; then
+            for p in $outros; do "${DOCKER[@]}" stop $("${DOCKER[@]}" ps -q --filter "label=com.docker.compose.project=$p") >/dev/null; done
+        else
+            falhar "Escolha outra porta, por exemplo: $alternativa"
+        fi
+    elif [ -z "$ocupantes" ]; then
+        if command -v ss >/dev/null 2>&1; then ss -ltn 2>/dev/null | grep -q "[:.]$numero[[:space:]]" && ocupada=true
+        elif command -v lsof >/dev/null 2>&1; then lsof -iTCP:"$numero" -sTCP:LISTEN >/dev/null 2>&1 && ocupada=true; fi
+        $ocupada && falhar "A porta $numero está sendo usada por outro programa. Feche-o ou use: $alternativa"
+    fi
+}
+confirmar_porta "$porta_swagger" './subir.sh --porta-swagger 8081' false
+confirmar_porta "$porta" './subir.sh --porta 5190' true
 
 # 5. Restaurar a apresentação: guarda o banco atual e recria o volume
 if $restaurar; then
@@ -147,7 +171,7 @@ if $restaurar; then
 fi
 
 # 6. Subir
-echo "Subindo banco, API e site..."
+echo "Subindo banco, API com Swagger e site..."
 subida=(up --detach --remove-orphans)
 $usar_codigo && subida+=(--build)
 $v2 && subida+=(--wait --wait-timeout 900)
@@ -158,6 +182,8 @@ if ! compose "${subida[@]}"; then
 fi
 
 url="http://localhost:$porta"
+base_api='/dentalflow-api/v1'
+swagger_url="http://127.0.0.1:$porta_swagger$base_api/swagger-ui.html"
 pronto=false
 for _ in $(seq 90); do
     if command -v curl >/dev/null 2>&1; then curl -fs -m 5 -o /dev/null "http://127.0.0.1:$porta" && { pronto=true; break; }
@@ -167,12 +193,26 @@ for _ in $(seq 90); do
 done
 $pronto || falhar "Os serviços subiram, mas $url não respondeu. Rode ./subir.sh de novo ou veja: docker compose -p dentalflow logs"
 
+verificar_swagger() {
+    local caminho="$base_api/$1"
+    if command -v curl >/dev/null 2>&1; then curl -fsSL -m 15 -o /dev/null "http://127.0.0.1:$porta_swagger$caminho"
+    elif command -v wget >/dev/null 2>&1; then wget -q -T 15 -O /dev/null "http://127.0.0.1:$porta_swagger$caminho"
+    else compose exec -T backend curl -fsSL -m 15 -o /dev/null "http://127.0.0.1:8080$caminho"; fi
+}
+verificar_swagger v3/api-docs && verificar_swagger swagger-ui.html \
+    || falhar "O site subiu, mas o Swagger não está pronto em $swagger_url. Veja: docker compose -p $PROJETO logs backend"
+
 echo
 verde "Dental Flow no ar: $url"
+verde "Swagger no ar: $swagger_url"
 echo "Entre com ana (dentista), carla ou marina (recepção). A senha está no README da infra."
 echo "Para parar: ./parar.sh. Para voltar aos dados da apresentação: ./subir.sh --restaurar-apresentacao"
+abrir_navegador() {
+    if [ "$sistema" = "Darwin" ]; then open "$1"
+    elif grep -qi microsoft /proc/version 2>/dev/null; then cmd.exe /c start "" "$1" >/dev/null 2>&1 || wslview "$1" >/dev/null 2>&1
+    else xdg-open "$1" >/dev/null 2>&1; fi || true
+}
 if $navegador; then
-    if [ "$sistema" = "Darwin" ]; then open "$url"
-    elif grep -qi microsoft /proc/version 2>/dev/null; then cmd.exe /c start "$url" >/dev/null 2>&1 || wslview "$url" >/dev/null 2>&1
-    else xdg-open "$url" >/dev/null 2>&1; fi || true
+    abrir_navegador "$url"
+    abrir_navegador "$swagger_url"
 fi

@@ -12,7 +12,7 @@ Clone este repositório e dê dois cliques no arquivo do seu sistema. Não preci
 | Linux ou WSL | `./subir.sh` | `./parar.sh` |
 | macOS | `subir.command` | `./parar.sh` |
 
-O sistema abre sempre em **http://localhost:5180**. Entre com `ana` (dentista), `carla` ou `marina` (recepção), senha `senha123`.
+O lançador aguarda o site e a documentação da API antes de abrir as duas páginas no navegador. O site abre em [localhost:5180](http://localhost:5180) e o Swagger em [127.0.0.1:8080/dentalflow-api/v1/swagger-ui.html](http://127.0.0.1:8080/dentalflow-api/v1/swagger-ui.html). Os dois usam a mesma API e o mesmo banco da apresentação. Entre no site com `ana` (dentista), `carla` ou `marina` (recepção), senha `senha123`.
 
 O script resolve as diferenças entre as máquinas:
 
@@ -20,6 +20,7 @@ O script resolve as diferenças entre as máquinas:
 - **Docker fechado:** abre o Docker Desktop, ou inicia o serviço no Linux, e espera ele responder. No Windows, usa o Docker de dentro do WSL quando só ele responde. No Linux, usa `sudo` quando o usuário ainda não tem permissão no Docker.
 - **Versão mais recente:** faz `git pull` nos repositórios sem alterações locais. Com `backend` e `frontend` clonados ao lado de `infra`, monta a API e o site a partir desse código. Sem eles, baixa as imagens publicadas no Docker Hub.
 - **Porta 5180 ocupada:** se for outra cópia do Dental Flow, oferece pará-la, mantendo os dados dela. Se for outro programa, avisa e sugere `--porta`.
+- **Porta 8080 ocupada:** o lançador indica `--porta-swagger` para escolher outra porta.
 - **Sessões:** grava em `.env` uma chave JWT própria da máquina, então o login continua válido depois de reiniciar.
 
 Opções (iguais nos três sistemas):
@@ -29,10 +30,11 @@ Opções (iguais nos três sistemas):
 | `--restaurar-apresentacao` | guarda o banco atual em `backups/` e volta aos dados da apresentação |
 | `--publicado` | usa as imagens do Docker Hub mesmo com o código ao lado |
 | `--sem-atualizar` | não roda `git pull` |
-| `--porta 5190` | usa outra porta |
-| `--sem-navegador` | não abre o navegador no final |
+| `--porta 5190` | usa outra porta para o site |
+| `--porta-swagger 8081` | usa outra porta para o Swagger |
+| `--sem-navegador` | exibe os dois endereços no terminal |
 
-Para subir uma segunda cópia isolada (por exemplo, para testes), defina `DENTALFLOW_PROJETO` com outro nome e use outras portas: `DENTALFLOW_PROJETO=dentalflow-teste DB_PORT=3320 ./subir.sh --porta 5190`. Pare com o mesmo nome: `DENTALFLOW_PROJETO=dentalflow-teste ./parar.sh`.
+Para subir uma segunda cópia isolada (por exemplo, para testes), defina `DENTALFLOW_PROJETO` com outro nome e use outras portas. Execute `DENTALFLOW_PROJETO=dentalflow-teste DB_PORT=3320 ./subir.sh --porta 5190 --porta-swagger 8081` e pare com `DENTALFLOW_PROJETO=dentalflow-teste ./parar.sh`.
 
 ### Dados da apresentação
 
@@ -47,7 +49,7 @@ As imagens públicas `jorglcs/dentalflow-backend:latest` e `jorglcs/dentalflow-f
 | Serviço | Imagem | Acesso |
 | --- | --- | --- |
 | `web` | `jorglcs/dentalflow-frontend:latest` (nginx) | `localhost:5180`; encaminha `/dentalflow-api/` para a API |
-| `backend` | `jorglcs/dentalflow-backend:latest` (Java 21) | porta 8080 somente na rede interna |
+| `backend` | `jorglcs/dentalflow-backend:latest` (Java 21) | porta interna 8080. Os lançadores usam `docker-compose.swagger.yml` para habilitar o Swagger e publicar a API em `127.0.0.1:8080` |
 | `db` | `mysql:8.4` | só `127.0.0.1:3308` (não fica exposto na rede), usuário `root`, senha padrão de demonstração `1234` |
 | `db-init` | `mysql:8.4` | roda uma vez a cada subida e termina: cria ou atualiza o usuário `dentalflow_app`, que a API usa sem poderes de administrador |
 
